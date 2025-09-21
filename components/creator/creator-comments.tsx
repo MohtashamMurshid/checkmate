@@ -11,11 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { MessageSquare, Send } from "lucide-react";
-import { useQuery, useMutation } from "convex/react";
-import { api } from "@/convex/_generated/api";
-import { useState } from "react";
+import React, { useState } from "react";
 import { useLanguage } from "@/components/language-provider";
-import { useUser } from "@clerk/nextjs";
 
 /**
  * Props for the CreatorComments component
@@ -43,33 +40,62 @@ export const CreatorComments = ({
   className,
 }: CreatorCommentsProps) => {
   const { t } = useLanguage();
-  const { user } = useUser();
+  const [userEmail, setUserEmail] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          setUserEmail(data?.user?.email ?? null);
+        }
+      } catch {}
+    })();
+  }, []);
   const [newComment, setNewComment] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const comments = useQuery(api.users.getCreatorComments, {
-    creatorId,
-    platform,
-  });
-
-  const submitComment = useMutation(api.users.addCreatorComment);
+  const [comments, setComments] = useState<any[] | undefined>(undefined);
+  // Load comments from API (PATCH on base route with limit)
+  React.useEffect(() => {
+    setComments(undefined);
+    fetch(
+      `/api/creators/${encodeURIComponent(platform)}/${encodeURIComponent(creatorId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ limit: 50 }),
+      }
+    )
+      .then((r) => r.json())
+      .then((items) => setComments(items))
+      .catch(() => setComments([]));
+  }, [creatorId, platform]);
 
   /**
    * Handles comment submission
    */
   const handleSubmitComment = async () => {
-    if (!newComment.trim() || !user || isSubmitting) return;
+    if (!newComment.trim() || !userEmail || isSubmitting) return;
 
     setIsSubmitting(true);
     try {
-      await submitComment({
-        creatorId,
-        platform,
-        comment: newComment.trim(),
-        userId: user.id,
-        userName: user.firstName || user.username || "Anonymous",
-      });
+      const res = await fetch(
+        `/api/creators/${encodeURIComponent(platform)}/${encodeURIComponent(creatorId)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            comment: newComment.trim(),
+            userName: (userEmail.split("@")[0] || "Anonymous") as string,
+          }),
+        }
+      );
+      if (!res.ok) throw new Error("Failed to post");
+      const saved = await res.json();
       setNewComment("");
+      // Optimistically prepend
+      setComments((prev) => (prev ? [saved, ...prev] : [saved]));
     } catch (error) {
       console.error("Error submitting comment:", error);
     } finally {
@@ -87,7 +113,7 @@ export const CreatorComments = ({
       </CardHeader>
       <CardContent className="space-y-4">
         {/* Comment Input */}
-        {user && (
+        {userEmail && (
           <div className="space-y-3">
             <Textarea
               placeholder={t.shareThoughts}
@@ -127,7 +153,7 @@ export const CreatorComments = ({
             </p>
           ) : (
             comments.map((comment) => (
-              <div key={comment._id} className="flex gap-3">
+              <div key={comment.id || comment._id} className="flex gap-3">
                 <Avatar className="h-8 w-8">
                   <AvatarFallback className="text-xs">
                     {(comment.userName || t.anonymous).charAt(0).toUpperCase()}
@@ -142,7 +168,9 @@ export const CreatorComments = ({
                       {new Date(comment.createdAt).toLocaleDateString()}
                     </span>
                   </div>
-                  <p className="text-sm text-foreground">{comment.comment}</p>
+                  <p className="text-sm text-foreground">
+                    {comment.comment || comment.content}
+                  </p>
                 </div>
               </div>
             ))

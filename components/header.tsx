@@ -7,7 +7,7 @@ import { LanguageToggle } from "@/components/language-toggle";
 import { useLanguage } from "@/components/language-provider";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
-import { SignInButton, SignedIn, SignedOut, UserButton } from "@clerk/nextjs";
+import { signOut } from "@/lib/better-auth-client";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import React from "react";
@@ -60,6 +60,30 @@ export function Header() {
   const MobileThemeToggle = () => {
     const { theme, setTheme } = useTheme();
     const { t } = useLanguage();
+    const [mounted, setMounted] = React.useState(false);
+
+    // Prevent hydration mismatch by only rendering after mount
+    React.useEffect(() => {
+      setMounted(true);
+    }, []);
+
+    if (!mounted) {
+      // Return a placeholder that matches the button structure but without theme-dependent content
+      return (
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full justify-start"
+          disabled
+        >
+          <span className="inline-flex items-center">
+            <div className="h-4 w-4 mr-2" />
+            {t.toggleTheme}
+          </span>
+        </Button>
+      );
+    }
+
     const nextTheme = theme === "dark" ? "light" : "dark";
     return (
       <Button
@@ -117,28 +141,7 @@ export function Header() {
           <ThemeToggle />
         </>
       )}
-      <SignedOut>
-        <SignInButton>
-          <Button
-            variant="default"
-            size="sm"
-            className="w-full justify-start"
-            onClick={closeMenu}
-          >
-            {t.signIn}
-          </Button>
-        </SignInButton>
-      </SignedOut>
-      <SignedIn>
-        {mobile ? (
-          <div className="w-full flex items-center">
-            <UserButton showName />
-            <span className="ml-2">{t.checkmate}</span>
-          </div>
-        ) : (
-          <UserButton />
-        )}
-      </SignedIn>
+      <AuthButtons onClickDone={closeMenu} mobile={mobile} />
     </>
   );
 
@@ -155,6 +158,8 @@ export function Header() {
           {/* Desktop controls */}
           <div className="hidden sm:flex items-center gap-3">
             <Controls />
+            {/* Show signed-in email on desktop */}
+            <SignedInEmailBadge />
           </div>
           {/* Mobile menu */}
           <div className="sm:hidden">
@@ -175,5 +180,83 @@ export function Header() {
         </div>
       </div>
     </header>
+  );
+}
+
+function AuthButtons({
+  onClickDone,
+  mobile,
+}: {
+  onClickDone?: () => void;
+  mobile?: boolean;
+}) {
+  const { t } = useLanguage();
+  const [isSignedIn, setIsSignedIn] = React.useState(false);
+  const [email, setEmail] = React.useState<string>("");
+  React.useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          setIsSignedIn(!!data?.user);
+          setEmail(data?.user?.email || "");
+        } else {
+          setIsSignedIn(false);
+        }
+      } catch {
+        setIsSignedIn(false);
+      }
+    })();
+  }, []);
+
+  const goSignOut = async () => {
+    await signOut();
+    setIsSignedIn(false);
+    onClickDone?.();
+  };
+
+  if (!isSignedIn) {
+    return (
+      <div className="flex items-center gap-2">
+        <Button variant="default" size="sm" className=" justify-start" asChild>
+          <Link href="/sign-in">{t.signIn}</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  return mobile ? (
+    <div className="w-full flex items-center justify-between">
+      <span className="truncate max-w-[10rem]">{email || t.checkmate}</span>
+      <Button variant="outline" size="sm" onClick={goSignOut} className="ml-2">
+        Sign out
+      </Button>
+    </div>
+  ) : (
+    <Button variant="outline" size="sm" onClick={goSignOut}>
+      Sign out
+    </Button>
+  );
+}
+
+function SignedInEmailBadge() {
+  const [email, setEmail] = React.useState<string>("");
+  React.useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          setEmail(data?.user?.email || "");
+        }
+      } catch {}
+    })();
+  }, []);
+  if (!email) return null;
+  return (
+    <span className="text-sm text-muted-foreground truncate max-w-[16rem]">
+      {email}
+    </span>
   );
 }
